@@ -1,0 +1,17 @@
+{
+  "name": "rental-business",
+  "version": "0.1.0",
+  "private": true,
+  "description": "임대사업자용 부동산 관리 웹앱",
+  "workspaces": [
+    "apps/front",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20.9"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace=apps/front",
+    "build": "npm run build --workspace=apps/front"
+  }
+}
