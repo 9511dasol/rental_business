@@ -25,7 +25,7 @@ rental business/
       ├─ components/           layout · shared · ui(shadcn)
       └─ lib/
          ├─ types.ts           API 응답 타입 (백엔드 모델과 1:1)
-         └─ mock/              더미 데이터 — §9 5번 단계에서 삭제
+         └─ mock/              더미 데이터 — §9 6번 단계에서 삭제
 ```
 
 데이터 흐름은 **Next.js → FastAPI → Supabase** 한 방향이다. 프론트엔드가 Supabase에
