@@ -1,7 +1,4 @@
-"""FastAPI 진입점.
-
-청구·수납 라우터는 §9 5번 단계에서 추가한다.
-"""
+"""FastAPI 진입점."""
 
 from __future__ import annotations
 
@@ -13,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.db import engine
-from app.routers import buildings, leases, me, tenants, units
+from app.routers import buildings, charges, leases, me, receipts, tenants, units
 
 settings = get_settings()
 
@@ -53,3 +50,6 @@ app.include_router(units.building_units)
 app.include_router(units.units)
 app.include_router(tenants.router)
 app.include_router(leases.router)
+app.include_router(charges.router)
+app.include_router(receipts.router)
+app.include_router(receipts.allocations_router)

@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--workspace=apps/front"],
       "port": 3000
+    },
+    {
+      "name": "back",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--directory", "apps/back", "fastapi", "dev", "app/main.py"],
+      "port": 8000
     }
   ]
 }
