@@ -43,6 +43,4 @@ async def read_me(
                 "동작했는지 확인하세요."
             ),
         )
-    return ProfileRead.model_validate(profile).model_copy(
-        update={"email": claims.get("email")}
-    )
+    return ProfileRead.model_validate(profile).model_copy(update={"email": claims.get("email")})

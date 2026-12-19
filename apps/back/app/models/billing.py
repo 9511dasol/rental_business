@@ -22,11 +22,12 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, Won, owner_fk, uuid_pk
-from app.models.enums import ChargeType, ReceiptMethod, pg_enum
+from app.models.enums import ChargeType, ReceiptMethod, VatMode, pg_enum
 
 
 class Charge(Base, TimestampMixin):
@@ -45,6 +46,9 @@ class Charge(Base, TimestampMixin):
         CheckConstraint(
             "billing_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'", name="billing_month_format"
         ),
+        # §3.1.5 부가세액은 청구 금액(부가세 포함 합계) 안에 들어 있다.
+        CheckConstraint("vat_amount >= 0 AND vat_amount <= amount", name="vat_within_amount"),
+        CheckConstraint("vat_mode <> 'NONE' OR vat_amount = 0", name="vat_none_is_zero"),
         # 대시보드의 월별 집계와 연체 조회용.
         Index("ix_charges_owner_month", "owner_id", "billing_month"),
         Index("ix_charges_owner_due", "owner_id", "due_date"),
@@ -58,7 +62,15 @@ class Charge(Base, TimestampMixin):
     # 사전순 정렬이 곧 시간순 정렬이다.
     billing_month: Mapped[str] = mapped_column(String(7))
     type: Mapped[ChargeType] = mapped_column(pg_enum(ChargeType, "charge_type"))
+    # 부가세 포함 합계. 잔액·배분·매칭은 모두 이 금액 기준이다(§3.1.5).
     amount: Mapped[Won]
+    # amount 안에 든 부가세. 공급가 = amount - vat_amount.
+    vat_amount: Mapped[Won] = mapped_column(default=0, server_default=text("0"))
+    # 이 청구를 만들 때의 부가세 방식. 금액을 고치면 이 방식으로 부가세를 다시 나눈다.
+    # 계약의 설정이 나중에 바뀌어도 이미 만든 청구의 방식은 그대로다.
+    vat_mode: Mapped[VatMode] = mapped_column(
+        pg_enum(VatMode, "vat_mode"), default=VatMode.NONE, server_default=VatMode.NONE.value
+    )
     due_date: Mapped[date]
     # 첫 달/마지막 달 일할 계산 여부(§3.1.2). 화면에서 '일할'을 표시하고,
     # 금액이 계약 금액과 달라도 오류가 아님을 구분하는 근거가 된다.

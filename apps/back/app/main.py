@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.db import engine
-from app.routers import buildings, charges, leases, me, receipts, tenants, units
+from app.routers import buildings, charges, deposits, leases, me, receipts, tenants, units
 
 settings = get_settings()
 
@@ -50,6 +50,8 @@ app.include_router(units.building_units)
 app.include_router(units.units)
 app.include_router(tenants.router)
 app.include_router(leases.router)
+app.include_router(deposits.lease_deposits)
+app.include_router(deposits.deposit_entries)
 app.include_router(charges.router)
 app.include_router(receipts.router)
 app.include_router(receipts.allocations_router)

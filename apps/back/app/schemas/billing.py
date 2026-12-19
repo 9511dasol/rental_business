@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, ClassVar
 from zoneinfo import ZoneInfo
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.core.config import get_settings
-from app.models.enums import ChargeType, ReceiptMethod
+from app.models.enums import ChargeType, ReceiptMethod, VatMode
+from app.schemas.common import NoNullPatch, PositiveWon, Won
 from app.services.billing_rules import ChargeState
 
 
@@ -44,7 +45,7 @@ class ReasonIn(BaseModel):
 
 class AllocationIn(BaseModel):
     charge_id: uuid.UUID
-    amount: int = Field(gt=0)
+    amount: PositiveWon
 
 
 class AllocationRead(BaseModel):
@@ -69,7 +70,11 @@ class ChargeRead(BaseModel):
     lease_id: uuid.UUID
     billing_month: str
     type: ChargeType
+    # 부가세 포함 합계. 잔액·배분은 이 금액 기준이다(§3.1.5).
     amount: int
+    supply_amount: int
+    vat_amount: int
+    vat_mode: VatMode
     due_date: date
     is_prorated: bool
     canceled_at: datetime | None
@@ -99,10 +104,15 @@ class ChargeDetail(ChargeRead):
     allocations: list[AllocationRead]
 
 
-class ChargeUpdate(BaseModel):
-    """금액·메모만 고친다. 금액은 유효한 배분 합계보다 낮출 수 없다(§3.1.1)."""
+class ChargeUpdate(NoNullPatch):
+    """금액·메모만 고친다. 금액은 유효한 배분 합계보다 낮출 수 없다(§3.1.1).
 
-    amount: int | None = Field(default=None, ge=0)
+    금액은 부가세 포함 합계다. 부가세는 청구를 만들 때의 방식(vat_mode)으로 다시 나눈다(§3.1.5).
+    """
+
+    NULLABLE_FIELDS: ClassVar[frozenset[str]] = frozenset({"memo"})
+
+    amount: Won | None = None
     memo: str | None = None
 
 
@@ -113,7 +123,7 @@ class ChargeUpdate(BaseModel):
 
 class ReceiptCreate(BaseModel):
     received_at: BusinessDateTime
-    amount: int = Field(gt=0)
+    amount: PositiveWon
     method: ReceiptMethod = ReceiptMethod.BANK_TRANSFER
     payer_name: str | None = Field(default=None, max_length=100)
     memo: str | None = None

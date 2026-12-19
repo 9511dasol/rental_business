@@ -24,6 +24,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -207,6 +208,7 @@ def main() -> int:
 
     receipts: list[str] = []
     charges = billing_flow(token, created["lease"], today, receipts)
+    commercial_and_jeonse_flow(token, my_id, today, label)
 
     print("\n[8] 소유자 격리 (§9 검증 시나리오 8)")
     status, _ = call("GET", f"/buildings/{uuid.uuid4()}", token)
@@ -439,6 +441,291 @@ def billing_flow(
         f"n={len(rows)}",
     )
     return ids
+
+
+# 검증번호가 맞는 가상의 사업자등록번호. 실재 여부는 확인하지 않았고 할 필요도 없다.
+FAKE_BRN = "123-45-67891"
+
+
+def commercial_and_jeonse_flow(token: str, my_id: str, today: date, label: str) -> None:
+    """§3.1.5 상가 부가세, §3.1.6 전세·보증금 (§9.6 시나리오 12~19). 만든 것은 직접 지운다."""
+    made: list[tuple[str, str]] = []  # 지울 순서의 역순으로 쌓는다
+    receipts: list[str] = []
+    start = (today - timedelta(days=400)).isoformat()
+    end = (today + timedelta(days=60)).isoformat()
+
+    def post(path: str, body: dict, kind: str | None = None) -> tuple[int, Any]:
+        status, obj = call("POST", path, token, body)
+        if kind and status == 201:
+            made.append((kind, f"/{kind}s/{obj['id']}"))
+        return status, obj
+
+    try:
+        print("\n[10] 상가 부가세 (§3.1.5, 시나리오 12·17)")
+        _, shop = post(
+            "/buildings",
+            {"type": "COMMERCIAL", "name": f"스모크상가 {label}", "address": "서울 테스트로 2"},
+            "building",
+        )
+        _, store = post(f"/buildings/{shop['id']}/units", {"label": "1층"}, "unit")
+        made[-1] = ("unit", f"/units/{store['id']}")
+        status, _ = post("/tenants", {"name": "가상상사", "business_reg_no": "123-45-67890"})
+        check("검증번호가 틀린 사업자등록번호는 422", status == 422, f"status={status}")
+        status, biz = post(
+            "/tenants",
+            {
+                "name": f"가상상사 {label}",
+                "business_name": "(주)가상상사",
+                "business_reg_no": FAKE_BRN,
+            },
+            "tenant",
+        )
+        check(
+            "사업자등록번호가 숫자 10자리로 저장",
+            status == 201 and biz["business_reg_no"] == FAKE_BRN.replace("-", ""),
+            f"status={status}, body={biz}",
+        )
+        lease_body = {
+            "unit_id": store["id"],
+            "tenant_id": biz["id"],
+            "deposit": 30_000_000,
+            "monthly_rent": 1_000_000,
+            "maintenance_fee": 100_000,
+            "start_date": start,
+            "end_date": end,
+            "payment_day": 10,
+        }
+        status, body = post("/leases", lease_body)
+        check(
+            "상가 계약에 부가세 설정이 없으면 422", status == 422, f"status={status}, body={body}"
+        )
+        status, shop_lease = post(
+            "/leases",
+            {**lease_body, "rent_vat_mode": "EXCLUSIVE", "maintenance_vat_mode": "EXCLUSIVE"},
+            "lease",
+        )
+        if not check("부가세 '별도' 상가 계약이 201", status == 201, f"body={shop_lease}"):
+            return
+        status, rows = call("GET", f"/charges?lease_id={shop_lease['id']}", token)
+        by_type = {c["type"]: c for c in rows} if status == 200 else {}
+        rent, maint = by_type.get("RENT", {}), by_type.get("MAINTENANCE", {})
+        check(
+            "월세 청구 1,100,000 = 공급가 1,000,000 + 부가세 100,000",
+            (rent.get("amount"), rent.get("supply_amount"), rent.get("vat_amount"))
+            == (1_100_000, 1_000_000, 100_000),
+            f"rent={rent}",
+        )
+        check(
+            "관리비 청구 110,000 (부가세 10,000)",
+            (maint.get("amount"), maint.get("vat_amount")) == (110_000, 10_000),
+            f"maint={maint}",
+        )
+        status, r = call(
+            "POST",
+            "/receipts",
+            token,
+            {
+                "received_at": datetime.now(BUSINESS_TZ).replace(microsecond=0).isoformat(),
+                "amount": 1_000_000,
+                "payer_name": "(주)가상상사",
+                "allocations": [{"charge_id": rent["id"], "amount": 1_000_000}],
+            },
+        )
+        if status == 201:
+            receipts.append(r["id"])
+        _, c = call("GET", f"/charges/{rent['id']}", token)
+        check(
+            "공급가만 들어오면 잔액 100,000 부분 납부",
+            (c.get("state"), c.get("balance")) == ("PARTIAL", 100_000),
+            f"charge={c}",
+        )
+        status, c = call("PATCH", f"/charges/{maint['id']}", token, {"amount": 55_000})
+        check(
+            "관리비를 55,000으로 고치면 부가세가 5,000으로 다시 나뉜다",
+            status == 200 and (c["vat_amount"], c["supply_amount"]) == (5_000, 50_000),
+            f"status={status}, body={c}",
+        )
+        lease_path = f"/leases/{shop_lease['id']}"
+        status, _ = call("PATCH", lease_path, token, {"deposit": None})
+        check("PATCH 로 보증금을 null 로 보내면 422", status == 422, f"status={status}")
+        status, _ = call("PATCH", lease_path, token, {"monthly_rent": 10**13})
+        check("1조 원을 넘는 월세는 422", status == 422, f"status={status}")
+
+        status, no_maint = post(
+            "/leases",
+            {**lease_body, "maintenance_fee": 0, "rent_vat_mode": "EXCLUSIVE"},
+            "lease",
+        )
+        check(
+            "관리비 0원 상가 계약은 관리비 부가세를 안 골라도 201",
+            status == 201 and no_maint["maintenance_vat_mode"] == "NONE",
+            f"status={status}, body={no_maint}",
+        )
+        path = f"/leases/{no_maint['id']}"
+        status, _ = call("PATCH", path, token, {"maintenance_fee": 50_000})
+        check("나중에 관리비를 넣으면서 부가세를 안 고르면 422", status == 422, f"status={status}")
+        status, body = call(
+            "PATCH", path, token, {"maintenance_fee": 50_000, "maintenance_vat_mode": "INCLUSIVE"}
+        )
+        check(
+            "부가세를 함께 고르면 200",
+            status == 200 and body["maintenance_vat_mode"] == "INCLUSIVE",
+            f"status={status}, body={body}",
+        )
+
+        _, house = post(
+            "/buildings",
+            {"type": "VILLA", "name": f"스모크전세빌라 {label}", "address": "서울 테스트로 3"},
+            "building",
+        )
+        _, flat = post(f"/buildings/{house['id']}/units", {"label": "302"}, "unit")
+        made[-1] = ("unit", f"/units/{flat['id']}")
+        _, home = post("/tenants", {"name": f"한전세 {label}"}, "tenant")
+        status, _ = post(
+            "/leases",
+            {**lease_body, "unit_id": flat["id"], "tenant_id": home["id"], "lease_type": "JEONSE"},
+        )
+        check("월세가 있는 전세 계약은 422", status == 422, f"status={status}")
+
+        print("\n[11] 전세와 보증금 기록 (§3.1.6, 시나리오 14·16·19)")
+        jeonse_body = {
+            "unit_id": flat["id"],
+            "tenant_id": home["id"],
+            "lease_type": "JEONSE",
+            "deposit": 150_000_000,
+            "monthly_rent": 0,
+            "maintenance_fee": 50_000,
+            "start_date": start,
+            "end_date": end,
+            "payment_day": 25,
+        }
+        status, jeonse = post("/leases", jeonse_body, "lease")
+        if not check(
+            "전세 계약이 201 (주택은 부가세 기본값 NONE)",
+            status == 201 and jeonse["rent_vat_mode"] == "NONE",
+            f"body={jeonse}",
+        ):
+            return
+        status, rows = call("GET", f"/charges?lease_id={jeonse['id']}", token)
+        check(
+            "전세는 관리비 청구만 생긴다",
+            status == 200 and [(c["type"], c["amount"]) for c in rows] == [("MAINTENANCE", 50_000)],
+            f"rows={rows}",
+        )
+        status, _ = call("PATCH", f"/leases/{jeonse['id']}", token, {"monthly_rent": 100})
+        check("전세 계약에 월세를 넣으면 422", status == 422, f"status={status}")
+
+        dep = f"/leases/{jeonse['id']}/deposit-entries"
+        status, summary = post(
+            dep, {"kind": "DOWN_PAYMENT", "amount": 15_000_000, "occurred_on": start}
+        )
+        check("계약금 기록이 201", status == 201, f"status={status}, body={summary}")
+        status, summary = post(dep, {"kind": "BALANCE", "amount": 135_000_000, "due_date": start})
+        check(
+            "잔금 예정을 넣으면 보유 15,000,000 / 예정 135,000,000 / 불일치 표시",
+            status == 201
+            and (summary["held"], summary["planned_in"], summary["mismatch"])
+            == (15_000_000, 135_000_000, True),
+            f"summary={summary}",
+        )
+        balance_id = next(e["id"] for e in summary["entries"] if e["kind"] == "BALANCE")
+        status, summary = call(
+            "PATCH", f"/deposit-entries/{balance_id}", token, {"occurred_on": start}
+        )
+        check(
+            "잔금에 실제 날짜를 채우면 보유 150,000,000, 불일치 없음",
+            status == 200 and (summary["held"], summary["mismatch"]) == (150_000_000, False),
+            f"status={status}, summary={summary}",
+        )
+        status, _ = post(dep, {"kind": "FINAL_REFUND", "amount": 200_000_000, "occurred_on": end})
+        check("보유보다 많이 돌려주면 409", status == 409, f"status={status}")
+
+        status, renewed = post(
+            "/leases",
+            {
+                **jeonse_body,
+                "deposit": 160_000_000,
+                "start_date": (today + timedelta(days=61)).isoformat(),
+                "end_date": (today + timedelta(days=61 + 730)).isoformat(),
+                "previous_lease_id": jeonse["id"],
+            },
+            "lease",
+        )
+        check("갱신 계약이 201", status == 201, f"status={status}, body={renewed}")
+        _, old = call("GET", f"/leases/{jeonse['id']}/deposit", token)
+        _, new = call("GET", f"/leases/{renewed['id']}/deposit", token)
+        check(
+            "갱신하면 이전 계약 보유 0, 새 계약 150,000,000 넘겨받음",
+            (old["held"], new["held"]) == (0, 150_000_000),
+            f"old={old['held']}, new={new['held']}",
+        )
+        status, new = post(
+            f"/leases/{renewed['id']}/deposit-entries",
+            {"kind": "INCREASE", "amount": 10_000_000, "occurred_on": renewed["start_date"]},
+        )
+        check(
+            "증액분 10,000,000을 넣으면 새 계약 보유 160,000,000 = 계약 금액",
+            status == 201 and (new["held"], new["mismatch"]) == (160_000_000, False),
+            f"new={new}",
+        )
+
+        status, expiring = call("GET", "/leases/expiring?within_days=90", token)
+        mine = {e["lease_id"]: e for e in expiring} if status == 200 else {}
+        check(
+            "만기 목록에 60일 남은 전세 계약이 있고, 2년 뒤 갱신 계약은 없다",
+            jeonse["id"] in mine and renewed["id"] not in mine,
+            f"status={status}",
+        )
+
+        transfer_in = next(e for e in new["entries"] if e["kind"] == "TRANSFER_IN")
+        # 짝의 양쪽을 동시에 취소한다. 잠금 순서가 같으므로 교착(500) 없이 하나만 성공해야 한다.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(
+                pool.map(
+                    lambda entry_id: call(
+                        "POST", f"/deposit-entries/{entry_id}/cancel", token, {"reason": "동시"}
+                    )[0],
+                    [transfer_in["id"], transfer_in["counterpart_id"]],
+                )
+            )
+        check(
+            "짝의 양쪽을 동시에 취소하면 하나는 200, 하나는 409",
+            sorted(results) == [200, 409],
+            f"statuses={results}",
+        )
+        _, new = call("GET", f"/leases/{renewed['id']}/deposit", token)
+        check(
+            "넘겨받음이 취소되어 새 계약에는 증액분만 남아 보유 10,000,000",
+            new["held"] == 10_000_000,
+            f"held={new['held']}",
+        )
+        _, old = call("GET", f"/leases/{jeonse['id']}/deposit", token)
+        check("짝인 넘김도 함께 취소되어 이전 계약 보유 150,000,000", old["held"] == 150_000_000)
+        call("PATCH", f"/leases/{jeonse['id']}", token, {"status": "ENDED"})
+        _, expiring = call("GET", "/leases/expiring?within_days=0", token)
+        row = next((e for e in expiring if e["lease_id"] == jeonse["id"]), {})
+        check(
+            "끝난 계약에 보증금이 남으면 목록에 '돌려줄 보증금 남음'으로 남는다",
+            row.get("deposit_outstanding") is True,
+            f"row={row}",
+        )
+        status, _ = call("DELETE", f"/leases/{jeonse['id']}", token)
+        check("보증금 기록이 남은 계약 삭제는 409", status == 409, f"status={status}")
+
+        # 정리: 보증금 기록을 모두 취소해야 계약을 지울 수 있다.
+        for lease_id in (renewed["id"], jeonse["id"]):
+            _, summary = call("GET", f"/leases/{lease_id}/deposit", token)
+            for entry in summary["entries"]:
+                if entry["canceled_at"] is None:
+                    call(
+                        "POST", f"/deposit-entries/{entry['id']}/cancel", token, {"reason": "정리"}
+                    )
+    finally:
+        if receipts:
+            purge_receipts(my_id, receipts)
+        for kind, path in reversed(made):
+            status, body = call("DELETE", path, token)
+            check(f"정리: {kind} 삭제가 204", status == 204, f"{path} status={status}, body={body}")
 
 
 def isolation_billing(other_token: str, charges: dict[str, str], receipts: list[str]) -> None:

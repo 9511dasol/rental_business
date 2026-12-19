@@ -12,6 +12,8 @@
     - 계약을 **앱에 등록한 달**보다 이전 달은 만들지 않는다. 2년 전에 시작한 기존 계약을
       등록하는 순간 24개월 치 '연체'가 쏟아지면 안 된다. 등록 이전의 미납은 엑셀 일괄
       등록의 이월 청구로 넣는다(기획서 §5.7).
+    - 계약의 부가세 설정이나 금액을 바꾸면 그 뒤에 생기는 청구부터 적용된다. 이미 만든
+      청구는 바꾸지 않는다(§3.1.5).
 """
 
 from __future__ import annotations
@@ -79,6 +81,9 @@ async def ensure_charges(
                 payment_day=lease.payment_day,
                 monthly_rent=lease.monthly_rent,
                 maintenance_fee=lease.maintenance_fee,
+                lease_type=lease.lease_type,
+                rent_vat_mode=lease.rent_vat_mode,
+                maintenance_vat_mode=lease.maintenance_vat_mode,
             ):
                 if (lease.id, month, planned.type) in existing:
                     continue
@@ -91,6 +96,8 @@ async def ensure_charges(
                         "billing_month": month,
                         "type": planned.type,
                         "amount": planned.amount,
+                        "vat_amount": planned.vat_amount,
+                        "vat_mode": planned.vat_mode,
                         "due_date": planned.due_date,
                         "is_prorated": planned.is_prorated,
                     }

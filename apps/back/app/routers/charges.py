@@ -27,7 +27,13 @@ from app.schemas.billing import (
     ChargeUpdate,
     ReasonIn,
 )
-from app.services.billing_rules import MONTH_PATTERN, ChargeState, charge_status, today_in
+from app.services.billing_rules import (
+    MONTH_PATTERN,
+    ChargeState,
+    charge_status,
+    resplit_vat,
+    today_in,
+)
 from app.services.charges import allocated_totals, ensure_charges
 
 router = APIRouter(prefix="/charges", tags=["charges"])
@@ -91,6 +97,9 @@ def _to_read(row, today: date) -> ChargeRead:
         billing_month=charge.billing_month,
         type=charge.type,
         amount=charge.amount,
+        supply_amount=charge.amount - charge.vat_amount,
+        vat_amount=charge.vat_amount,
+        vat_mode=charge.vat_mode,
         due_date=charge.due_date,
         is_prorated=charge.is_prorated,
         canceled_at=charge.canceled_at,
@@ -214,6 +223,9 @@ async def update_charge(
 
     for field, value in changes.items():
         setattr(charge, field, value)
+    if "amount" in changes:
+        # 부가세는 이 청구를 만들 때의 방식으로 다시 나눈다(§3.1.5).
+        charge.vat_amount = resplit_vat(charge.amount, charge.vat_mode).vat
     await session.flush()
     return await _detail(session, owner_id, charge_id)
 

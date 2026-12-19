@@ -4,7 +4,13 @@ from app.schemas.building import (
     BuildingUpdate,
     BuildingWithCounts,
 )
-from app.schemas.lease import LeaseCreate, LeaseRead, LeaseUpdate
+from app.schemas.deposit import (
+    DepositEntryCreate,
+    DepositEntryRead,
+    DepositEntryUpdate,
+    DepositSummary,
+)
+from app.schemas.lease import ExpiringLease, LeaseCreate, LeaseRead, LeaseUpdate
 from app.schemas.tenant import TenantCreate, TenantRead, TenantUpdate
 from app.schemas.unit import UnitCreate, UnitRead, UnitUpdate
 
@@ -13,6 +19,11 @@ __all__ = [
     "BuildingRead",
     "BuildingUpdate",
     "BuildingWithCounts",
+    "DepositEntryCreate",
+    "DepositEntryRead",
+    "DepositEntryUpdate",
+    "DepositSummary",
+    "ExpiringLease",
     "LeaseCreate",
     "LeaseRead",
     "LeaseUpdate",
