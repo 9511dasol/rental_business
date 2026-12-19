@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.db import engine
 from app.routers import buildings, charges, deposits, leases, me, receipts, tenants, units
+from app.services.errors import ServiceError
 
 settings = get_settings()
 
@@ -36,6 +38,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(ServiceError)
+async def service_error_handler(_request: Request, exc: ServiceError) -> JSONResponse:
+    """서비스의 업무 규칙 위반을 HTTPException 과 같은 모양으로 돌려준다.
+
+    트랜잭션 롤백은 core/db.py 의 세션 의존성이 이미 처리한 뒤다.
+    """
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.get("/health", tags=["system"])
