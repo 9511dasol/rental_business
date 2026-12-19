@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { Badge } from "@/components/ui/badge";
+import { ExpiryBadge } from "@/components/contracts/expiry-badge";
+import { LeaseTypeBadge, MaintenanceTerm, RentTerm } from "@/components/contracts/lease-terms";
 import {
   Table,
   TableBody,
@@ -12,30 +13,7 @@ import {
 import { fullDate, wonPlain } from "@/lib/format";
 import type { LeaseRow } from "@/lib/mock/api";
 
-/**
- * 계약 목록(기획서 §5.4).
- * 만료 알림 후보는 D-90 / D-60 / D-30이며 채널과 기준은 아직 미정이다.
- */
-function expiryBadge(days: number) {
-  if (days < 0) return <Badge variant="secondary">종료</Badge>;
-  if (days <= 30)
-    return (
-      <Badge variant="destructive" className="font-normal">
-        D-{days}
-      </Badge>
-    );
-  if (days <= 90)
-    return (
-      <Badge
-        variant="outline"
-        className="border-amber-600/30 bg-amber-600/10 font-normal text-amber-700 dark:text-amber-500"
-      >
-        D-{days}
-      </Badge>
-    );
-  return <span className="text-muted-foreground text-xs">D-{days}</span>;
-}
-
+/** 계약 목록(기획서 §5.4). 전세는 월세 칸에 '전세'로 적는다(§5.3). */
 export function LeaseTable({ rows, showBuilding }: { rows: LeaseRow[]; showBuilding?: boolean }) {
   return (
     <div className="rounded-lg border">
@@ -45,6 +23,7 @@ export function LeaseTable({ rows, showBuilding }: { rows: LeaseRow[]; showBuild
             {showBuilding && <TableHead>건물</TableHead>}
             <TableHead className="w-20">호수</TableHead>
             <TableHead>임차인</TableHead>
+            <TableHead className="w-16">유형</TableHead>
             <TableHead className="text-right">보증금</TableHead>
             <TableHead className="text-right">월세</TableHead>
             <TableHead className="text-right">관리비</TableHead>
@@ -74,19 +53,24 @@ export function LeaseTable({ rows, showBuilding }: { rows: LeaseRow[]; showBuild
                 </Link>
               </TableCell>
               <TableCell>{row.tenant.name}</TableCell>
+              <TableCell>
+                <LeaseTypeBadge type={row.lease.lease_type} />
+              </TableCell>
               <TableCell className="text-right tabular-nums">
                 {wonPlain(row.lease.deposit)}
               </TableCell>
               <TableCell className="text-right tabular-nums">
-                {wonPlain(row.lease.monthly_rent)}
+                <RentTerm lease={row.lease} />
               </TableCell>
               <TableCell className="text-right tabular-nums">
-                {wonPlain(row.lease.maintenance_fee)}
+                <MaintenanceTerm lease={row.lease} />
               </TableCell>
               <TableCell className="text-muted-foreground text-xs">
                 {fullDate(row.lease.start_date)} ~ {fullDate(row.lease.end_date)}
               </TableCell>
-              <TableCell>{expiryBadge(row.daysToExpiry)}</TableCell>
+              <TableCell>
+                <ExpiryBadge days={row.daysToExpiry} />
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>

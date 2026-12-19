@@ -28,6 +28,7 @@ export const SLUG_BY_TYPE: Record<BuildingType, string> = Object.fromEntries(
 export const MANAGE_NAV = [
   { href: "/payments", label: "전체 수납" },
   { href: "/contracts", label: "전체 계약" },
+  { href: "/contracts/expiring", label: "계약 만기" },
   { href: "/calendar", label: "전체 일정" },
   { href: "/maintenance", label: "유지보수" },
 ] as const;

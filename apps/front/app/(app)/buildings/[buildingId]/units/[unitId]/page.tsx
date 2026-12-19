@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { LeaseTypeBadge, MaintenanceTerm, RentTerm } from "@/components/contracts/lease-terms";
+import { DepositLedger } from "@/components/deposits/deposit-ledger";
 import { ChargeBadge } from "@/components/shared/charge-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,7 @@ import {
 import {
   CHARGE_TYPE_LABEL,
   UNIT_NOUN,
+  businessRegNo,
   daysBetween,
   fullDate,
   monthDay,
@@ -35,6 +38,8 @@ export default async function UnitDetailPage({
 
   const noun = UNIT_NOUN[detail.building.type];
   const { unit, lease, tenant } = detail;
+  // 부가세가 붙은 청구가 하나라도 있을 때만 공급가·부가세 열을 보인다(§3.1.5).
+  const showVat = detail.charges.some(({ charge }) => charge.vat_amount > 0);
 
   return (
     <>
@@ -87,6 +92,22 @@ export default async function UnitDetailPage({
                     <span className="text-muted-foreground ml-2 text-xs">{tenant.phone}</span>
                   )}
                 </dd>
+                {tenant.business_name && (
+                  <>
+                    <dt className="text-muted-foreground">상호</dt>
+                    <dd>{tenant.business_name}</dd>
+                  </>
+                )}
+                {tenant.business_reg_no && (
+                  <>
+                    <dt className="text-muted-foreground">사업자번호</dt>
+                    <dd className="tabular-nums">{businessRegNo(tenant.business_reg_no)}</dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">계약 유형</dt>
+                <dd>
+                  <LeaseTypeBadge type={lease.lease_type} />
+                </dd>
                 <dt className="text-muted-foreground">계약 기간</dt>
                 <dd>
                   {fullDate(lease.start_date)} ~ {fullDate(lease.end_date)}
@@ -94,9 +115,13 @@ export default async function UnitDetailPage({
                 <dt className="text-muted-foreground">보증금</dt>
                 <dd className="tabular-nums">{won(lease.deposit)}</dd>
                 <dt className="text-muted-foreground">월세</dt>
-                <dd className="tabular-nums">{won(lease.monthly_rent)}</dd>
+                <dd className="tabular-nums">
+                  <RentTerm lease={lease} full />
+                </dd>
                 <dt className="text-muted-foreground">관리비</dt>
-                <dd className="tabular-nums">{won(lease.maintenance_fee)}</dd>
+                <dd className="tabular-nums">
+                  <MaintenanceTerm lease={lease} full />
+                </dd>
                 <dt className="text-muted-foreground">납부일</dt>
                 <dd>매월 {lease.payment_day}일</dd>
               </dl>
@@ -148,6 +173,8 @@ export default async function UnitDetailPage({
               <TableHeader>
                 <TableRow>
                   <TableHead>종류</TableHead>
+                  {showVat && <TableHead className="text-right">공급가</TableHead>}
+                  {showVat && <TableHead className="text-right">부가세</TableHead>}
                   <TableHead className="text-right">청구액</TableHead>
                   <TableHead className="text-right">수납액</TableHead>
                   <TableHead className="text-right">잔액</TableHead>
@@ -166,6 +193,16 @@ export default async function UnitDetailPage({
                         </Badge>
                       )}
                     </TableCell>
+                    {showVat && (
+                      <TableCell className="text-muted-foreground text-right tabular-nums">
+                        {won(charge.supply_amount)}
+                      </TableCell>
+                    )}
+                    {showVat && (
+                      <TableCell className="text-muted-foreground text-right tabular-nums">
+                        {won(charge.vat_amount)}
+                      </TableCell>
+                    )}
                     <TableCell className="text-right tabular-nums">{won(charge.amount)}</TableCell>
                     <TableCell className="text-right tabular-nums">{won(status.allocated)}</TableCell>
                     <TableCell className="text-right tabular-nums">{won(status.balance)}</TableCell>
@@ -180,6 +217,16 @@ export default async function UnitDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {detail.deposit && <DepositLedger summary={detail.deposit} />}
+      {detail.pastDeposits.map((past) => (
+        <DepositLedger
+          key={past.lease.id}
+          summary={past.summary}
+          title={`지난 계약 보증금 · ${past.tenant.name} · ${fullDate(past.lease.end_date)} 종료`}
+          outstanding
+        />
+      ))}
     </>
   );
 }

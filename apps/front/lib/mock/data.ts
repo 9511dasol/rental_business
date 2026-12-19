@@ -5,10 +5,19 @@
  * 2026-10 기준으로 §3.1.3의 네 가지 상태가 전부 나오도록 구성했다.
  *   101호 완료 / 102호 부분 납부+연체 / 201호 연체 / 202호 예정 / 301호 공실
  * 노원오피스텔 201호는 월 중간 입주라 일할 청구가 걸린다(§3.1.2).
+ *
+ * 상가·전세(§3.1.5, §3.1.6, 2026-12-20):
+ *   수유상가 101 부가세 포함 / 102 부가세 별도인데 공급가만 들어와 부분 납부(§5.5 상가 예)
+ *   창동빌라 302 전세 1.5억 — 월세 청구 없이 관리비만, 만기 80일 전
+ *   쌍문빌라 201 지난 계약 — 끝났는데 보증금을 아직 돌려주지 않았다
+ *   도봉빌라 202 — 등록 전에 받은 보증금을 넣지 않아 보유 보증금이 계약 금액과 다르다
  */
 
 import type {
   Building,
+  DepositDirection,
+  DepositEntry,
+  DepositEntryKind,
   Lease,
   Maintenance,
   PaymentAllocation,
@@ -96,6 +105,7 @@ export const units: Unit[] = [
   // --- 창동빌라 ---
   u("unit-cd-101", "bld-changdong", "101", 1, 46.0),
   u("unit-cd-201", "bld-changdong", "201", 2, 46.0),
+  u("unit-cd-302", "bld-changdong", "302", 3, 59.8),
   // --- 노원오피스텔 ---
   u("unit-nw-101", "bld-nowon", "101", 1, 23.1),
   u("unit-nw-201", "bld-nowon", "201", 2, 23.1),
@@ -115,7 +125,11 @@ export const tenants: Tenant[] = [
   t("ten-shin", "신예은", "010-9012-3456"),
   t("ten-oh", "오준서", "010-0123-4567"),
   t("ten-seo", "서민재", "010-1234-5678"),
-  t("ten-han", "한소희", "010-2345-6780"),
+  { ...t("ten-han", "한소희", "010-2345-6780"), business_name: "소희플라워" },
+  // 사업자등록번호는 검증식만 통과하는 시험용 번호다(실제 사업자가 아니다).
+  { ...t("ten-baek", "백승우", null), business_name: "백가네 분식", business_reg_no: "1234567891" },
+  t("ten-nam", "남궁진", null),
+  t("ten-ryu", "류지안", null),
 ];
 
 export const leases: Lease[] = [
@@ -138,8 +152,27 @@ export const leases: Lease[] = [
   // 월 중간 입주 -> 2026-10 청구가 일할 계산된다(§3.1.2).
   l("lease-nw-201", "unit-nw-201", "ten-seo", 10_000_000, 800_000, 100_000, "2026-10-16", "2028-10-15", 16),
 
-  l("lease-su-101", "unit-su-101", "ten-han", 50_000_000, 1_800_000, 150_000, "2024-03-01", "2027-02-28", 1),
-  // 수유상가 102는 공실 처리 없이 계약만 종료된 상태로 둔다(과거 계약 표시 확인용).
+  // 상가: 월세는 부가세 포함으로 계약했다. 1,800,000원 안에 부가세가 들어 있다.
+  {
+    ...l("lease-su-101", "unit-su-101", "ten-han", 50_000_000, 1_800_000, 150_000, "2024-03-01", "2027-02-28", 1),
+    rent_vat_mode: "INCLUSIVE",
+  },
+  // 상가: 부가세 별도. 1,000,000원 + 부가세 100,000원을 청구했는데 1,000,000원만 들어왔다(§5.5).
+  {
+    ...l("lease-su-102", "unit-su-102", "ten-baek", 30_000_000, 1_000_000, 0, "2025-11-10", "2027-11-09", 10),
+    rent_vat_mode: "EXCLUSIVE",
+  },
+
+  // 전세: 월세 0원, 관리비만 청구한다(§3.1.6).
+  {
+    ...l("lease-cd-302", "unit-cd-302", "ten-nam", 150_000_000, 0, 50_000, "2025-01-01", "2026-12-31", 20),
+    lease_type: "JEONSE",
+  },
+  // 9월에 끝난 계약. 보증금을 아직 돌려주지 않아 만기 목록에 남는다.
+  {
+    ...l("lease-sm-201-old", "unit-sm-201", "ten-ryu", 15_000_000, 550_000, 50_000, "2024-09-30", "2026-09-29", 30),
+    status: "ENDED",
+  },
 ];
 
 export const receipts: Receipt[] = [
@@ -149,6 +182,7 @@ export const receipts: Receipt[] = [
   r("rcp-cd-101", "2026-10-05T08:44:00+09:00", 740_000, "윤하늘"),
   r("rcp-nw-101", "2026-10-01T11:30:00+09:00", 850_000, "오준서"),
   r("rcp-su-101", "2026-10-01T09:05:00+09:00", 1_950_000, "한소희"),
+  r("rcp-su-102", "2026-10-10T13:40:00+09:00", 1_000_000, "백가네분식"),
 ];
 
 /**
@@ -173,6 +207,50 @@ export const allocations: PaymentAllocation[] = [
 
   a("alc-10", "rcp-su-101", "lease-su-101:2026-10:RENT", 1_800_000),
   a("alc-11", "rcp-su-101", "lease-su-101:2026-10:MAINTENANCE", 150_000),
+
+  // 부가세 100,000원이 빠진 입금. 잔액 100,000원의 부분 납부로 남는다.
+  a("alc-12", "rcp-su-102", "lease-su-102:2026-10:RENT", 1_000_000),
+];
+
+/**
+ * 보증금 기록(§3.1.6). 수납 합계에 들어가지 않는다.
+ * 앱에 등록하기 전에 받은 보증금은 '등록 전에 받은 보증금' 한 건으로 넣는다.
+ * 도봉빌라 202(lease-db-202)는 일부러 넣지 않았다. 보유 보증금이 0원으로 나와
+ * 계약 금액과 다르다고 표시되는 모습을 확인하기 위함이다.
+ */
+export const depositEntries: DepositEntry[] = [
+  prior("lease-db-101", 20_000_000, "2025-03-05"),
+  prior("lease-db-102", 20_000_000, "2025-06-10"),
+  prior("lease-db-201", 25_000_000, "2024-11-01"),
+  prior("lease-sm-101", 15_000_000, "2025-01-15"),
+  prior("lease-sm-102", 15_000_000, "2025-04-20"),
+  prior("lease-cd-101", 22_000_000, "2025-07-05"),
+  prior("lease-cd-201", 22_000_000, "2025-02-10"),
+  prior("lease-nw-101", 10_000_000, "2025-05-01"),
+  prior("lease-su-101", 50_000_000, "2024-03-01"),
+  prior("lease-su-102", 30_000_000, "2025-11-10"),
+  prior("lease-sm-201-old", 15_000_000, "2024-09-30"),
+
+  // 노원오피스텔 201: 10월 16일 입주. 계약금은 받았고 잔금은 입주일에 받기로 했다(예정).
+  d("dep-nw-201-down", "lease-nw-201", "DOWN_PAYMENT", "IN", 1_000_000, {
+    occurred_on: "2026-09-20",
+  }),
+  d("dep-nw-201-bal", "lease-nw-201", "BALANCE", "IN", 9_000_000, { due_date: "2026-10-16" }),
+
+  // 창동빌라 302 전세: 계약금·잔금을 받았고, 만기에 돌려줄 예정이다.
+  d("dep-cd-302-down", "lease-cd-302", "DOWN_PAYMENT", "IN", 15_000_000, {
+    occurred_on: "2024-12-02",
+  }),
+  // 금액을 잘못 넣은 기록. 지우지 않고 취소로 남긴다.
+  d("dep-cd-302-bal-x", "lease-cd-302", "BALANCE", "IN", 130_000_000, {
+    occurred_on: "2025-01-01",
+    canceled_at: "2025-01-02T10:00:00+09:00",
+    canceled_reason: "금액을 잘못 넣음",
+  }),
+  d("dep-cd-302-bal", "lease-cd-302", "BALANCE", "IN", 135_000_000, { occurred_on: "2025-01-01" }),
+  d("dep-cd-302-refund", "lease-cd-302", "FINAL_REFUND", "OUT", 150_000_000, {
+    due_date: "2026-12-31",
+  }),
 ];
 
 export const maintenances: Maintenance[] = [
@@ -249,8 +327,8 @@ function u(
   };
 }
 
-function t(id: string, name: string, phone: string): Tenant {
-  return { id, name, phone, memo: null };
+function t(id: string, name: string, phone: string | null): Tenant {
+  return { id, name, phone, memo: null, business_name: null, business_reg_no: null };
 }
 
 function l(
@@ -274,6 +352,9 @@ function l(
     start_date,
     end_date,
     payment_day,
+    lease_type: "MONTHLY",
+    rent_vat_mode: "NONE",
+    maintenance_vat_mode: "NONE",
     status: "ACTIVE",
     previous_lease_id: null,
   };
@@ -285,4 +366,33 @@ function r(id: string, received_at: string, amount: number, payer_name: string):
 
 function a(id: string, receipt_id: string, charge_id: string, amount: number): PaymentAllocation {
   return { id, receipt_id, charge_id, amount, reversed_at: null };
+}
+
+function d(
+  id: string,
+  lease_id: string,
+  kind: DepositEntryKind,
+  direction: DepositDirection,
+  amount: number,
+  extra: Partial<DepositEntry>,
+): DepositEntry {
+  return {
+    id,
+    lease_id,
+    counterpart_id: null,
+    kind,
+    direction,
+    amount,
+    due_date: null,
+    occurred_on: null,
+    memo: null,
+    canceled_at: null,
+    canceled_reason: null,
+    ...extra,
+  };
+}
+
+/** 앱에 등록하기 전에 이미 받은 보증금 한 건. */
+function prior(lease_id: string, amount: number, occurred_on: string): DepositEntry {
+  return d(`dep-${lease_id}`, lease_id, "PRIOR", "IN", amount, { occurred_on });
 }

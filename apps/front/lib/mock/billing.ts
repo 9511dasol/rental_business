@@ -6,7 +6,16 @@
  * 규칙을 바꿀 일이 생기면 여기가 아니라 기획서 §3.1과 백엔드를 먼저 고친다.
  */
 
-import type { Charge, DateString, Lease, MonthString, PaymentAllocation, Won } from "@/lib/types";
+import type {
+  Charge,
+  ChargeType,
+  DateString,
+  Lease,
+  MonthString,
+  PaymentAllocation,
+  VatMode,
+  Won,
+} from "@/lib/types";
 
 /** '2026-10' -> 31 */
 export function daysInMonth(month: MonthString): number {
@@ -32,6 +41,33 @@ export function prorate(monthlyAmount: Won, days: number, totalDays: number): Wo
   return Math.floor((monthlyAmount * days) / totalDays);
 }
 
+/** 청구 금액 = 공급가 + 부가세. */
+export interface VatSplit {
+  total: Won;
+  vat: Won;
+}
+
+/**
+ * 한 달 치 청구 금액(§3.1.5). 백엔드 billing_rules.charge_amount 와 같은 순서다.
+ *   - NONE: 일할한 금액이 청구액이다.
+ *   - EXCLUSIVE: 계약 금액이 공급가다. 공급가를 일할·절사하고 그 10%를 절사해 더한다.
+ *   - INCLUSIVE: 계약 금액이 합계다. 합계를 일할·절사하고 공급가 = 합계 × 10 ÷ 11(절사).
+ */
+export function chargeAmount(
+  monthly: Won,
+  mode: VatMode,
+  days: number,
+  totalDays: number,
+): VatSplit {
+  const base = days >= totalDays ? monthly : prorate(monthly, days, totalDays);
+  if (mode === "EXCLUSIVE") {
+    const vat = Math.floor(base / 10);
+    return { total: base + vat, vat };
+  }
+  if (mode === "INCLUSIVE") return { total: base, vat: base - Math.floor((base * 10) / 11) };
+  return { total: base, vat: 0 };
+}
+
 function inclusiveDays(from: DateString, to: DateString): number {
   const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
   return Math.round(ms / 86_400_000) + 1;
@@ -40,6 +76,7 @@ function inclusiveDays(from: DateString, to: DateString): number {
 /**
  * 한 계약의 특정 월 청구를 만든다(§3.1.1).
  * 월세와 관리비를 각각 1건으로 분리하며, 합산하지 않는다.
+ * 금액이 0원인 청구는 만들지 않는다. 전세 계약은 월세 청구가 없다(§3.1.6).
  */
 export function generateCharges(lease: Lease, month: MonthString): Charge[] {
   if (lease.status !== "ACTIVE") return [];
@@ -58,20 +95,30 @@ export function generateCharges(lease: Lease, month: MonthString): Charge[] {
   const isProrated = days < total;
   const due = dueDate(month, lease.payment_day);
 
-  const build = (type: "RENT" | "MAINTENANCE", monthly: Won): Charge => ({
-    id: `${lease.id}:${month}:${type}`,
-    lease_id: lease.id,
-    billing_month: month,
-    type,
-    amount: isProrated ? prorate(monthly, days, total) : monthly,
-    due_date: due,
-    is_prorated: isProrated,
-    canceled_at: null,
-  });
+  const items: [ChargeType, Won, VatMode][] = [
+    ["RENT", lease.lease_type === "JEONSE" ? 0 : lease.monthly_rent, lease.rent_vat_mode],
+    ["MAINTENANCE", lease.maintenance_fee, lease.maintenance_vat_mode],
+  ];
 
-  const charges = [build("RENT", lease.monthly_rent)];
-  if (lease.maintenance_fee > 0) charges.push(build("MAINTENANCE", lease.maintenance_fee));
-  return charges;
+  return items.flatMap(([type, monthly, mode]): Charge[] => {
+    const split = chargeAmount(monthly, mode, days, total);
+    if (split.total === 0) return [];
+    return [
+      {
+        id: `${lease.id}:${month}:${type}`,
+        lease_id: lease.id,
+        billing_month: month,
+        type,
+        amount: split.total,
+        supply_amount: split.total - split.vat,
+        vat_amount: split.vat,
+        vat_mode: mode,
+        due_date: due,
+        is_prorated: isProrated,
+        canceled_at: null,
+      },
+    ];
+  });
 }
 
 export type ChargeState = "SCHEDULED" | "PARTIAL" | "PAID" | "CANCELED";

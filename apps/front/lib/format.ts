@@ -1,4 +1,13 @@
-import type { BuildingType, ChargeType, DateString, MonthString, Won } from "@/lib/types";
+import type {
+  BuildingType,
+  ChargeType,
+  DateString,
+  DepositEntryKind,
+  LeaseType,
+  MonthString,
+  VatMode,
+  Won,
+} from "@/lib/types";
 
 /** 600000 -> "600,000원" */
 export function won(amount: Won): string {
@@ -90,3 +99,33 @@ export const CHARGE_TYPE_LABEL: Record<ChargeType, string> = {
   RENT: "월세",
   MAINTENANCE: "관리비",
 };
+
+export const LEASE_TYPE_LABEL: Record<LeaseType, string> = {
+  MONTHLY: "월세",
+  JEONSE: "전세",
+};
+
+export const VAT_MODE_LABEL: Record<VatMode, string> = {
+  NONE: "부가세 없음",
+  EXCLUSIVE: "부가세 별도",
+  INCLUSIVE: "부가세 포함",
+};
+
+/** 기획서 §3.1.6 의 보증금 기록 종류. */
+export const DEPOSIT_KIND_LABEL: Record<DepositEntryKind, string> = {
+  PRIOR: "등록 전에 받은 보증금",
+  DOWN_PAYMENT: "계약금",
+  INTERIM: "중도금",
+  BALANCE: "잔금",
+  INCREASE: "증액분",
+  DECREASE_REFUND: "감액분 반환",
+  FINAL_REFUND: "만기 반환",
+  TRANSFER_IN: "이전 계약에서 넘겨받음",
+  TRANSFER_OUT: "새 계약으로 넘김",
+  OTHER: "기타",
+};
+
+/** '1234567891' -> "123-45-67891" */
+export function businessRegNo(digits: string): string {
+  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
+}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ChargeAmount } from "@/components/payments/charge-amount";
 import { ChargeBadge } from "@/components/shared/charge-badge";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -13,7 +14,10 @@ import {
 import { CHARGE_TYPE_LABEL, monthDay, wonPlain } from "@/lib/format";
 import type { ChargeRow } from "@/lib/mock/api";
 
-/** 월별 청구 목록(기획서 §5.5). 월세와 관리비는 별도 행이다. */
+/**
+ * 월별 청구 목록(기획서 §5.5). 월세와 관리비는 별도 행이다.
+ * 청구액은 부가세 포함 합계다(§3.1.5). 전세 계약은 관리비 행만 있다(§3.1.6).
+ */
 export function ChargeTable({ rows, showBuilding }: { rows: ChargeRow[]; showBuilding?: boolean }) {
   return (
     <div className="rounded-lg border">
@@ -62,7 +66,7 @@ export function ChargeTable({ rows, showBuilding }: { rows: ChargeRow[]; showBui
                 )}
               </TableCell>
               <TableCell className="text-right tabular-nums">
-                {wonPlain(row.charge.amount)}
+                <ChargeAmount charge={row.charge} />
               </TableCell>
               <TableCell className="text-right tabular-nums">
                 {wonPlain(row.status.allocated)}

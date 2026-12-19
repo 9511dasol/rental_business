@@ -11,6 +11,22 @@ export type LeaseStatus = "DRAFT" | "ACTIVE" | "ENDED" | "CANCELLED";
 export type ChargeType = "RENT" | "MAINTENANCE";
 export type ReceiptMethod = "BANK_TRANSFER" | "CASH" | "CARD" | "OTHER";
 export type MaintenanceStatus = "OPEN" | "IN_PROGRESS" | "COMPLETED";
+/** 반전세(보증부 월세)는 MONTHLY 다. 전세는 월세가 0원이고 관리비만 청구한다(§3.1.6). */
+export type LeaseType = "MONTHLY" | "JEONSE";
+/** 부가세 설정(§3.1.5). 없음 / 별도(계약 금액이 공급가) / 포함(계약 금액이 합계). */
+export type VatMode = "NONE" | "EXCLUSIVE" | "INCLUSIVE";
+export type DepositDirection = "IN" | "OUT";
+export type DepositEntryKind =
+  | "PRIOR"
+  | "DOWN_PAYMENT"
+  | "INTERIM"
+  | "BALANCE"
+  | "INCREASE"
+  | "DECREASE_REFUND"
+  | "FINAL_REFUND"
+  | "TRANSFER_IN"
+  | "TRANSFER_OUT"
+  | "OTHER";
 
 /** 금액은 전부 정수 원 단위다. 소수점이 등장하면 버그다. */
 export type Won = number;
@@ -49,6 +65,10 @@ export interface Tenant {
   name: string;
   phone: string | null;
   memo: string | null;
+  /** 상가 임차인(사업자)의 상호. 세금계산서 발행 대상 목록에 쓴다(§3.1.5). */
+  business_name: string | null;
+  /** 숫자 10자리. 주민번호는 받지 않는다. */
+  business_reg_no: string | null;
 }
 
 export interface Lease {
@@ -62,6 +82,9 @@ export interface Lease {
   end_date: DateString;
   /** 1~31. 해당 월에 없는 날짜는 말일로 보정한다(기획서 §3.1.2). */
   payment_day: number;
+  lease_type: LeaseType;
+  rent_vat_mode: VatMode;
+  maintenance_vat_mode: VatMode;
   status: LeaseStatus;
   previous_lease_id: string | null;
 }
@@ -71,7 +94,12 @@ export interface Charge {
   lease_id: string;
   billing_month: MonthString;
   type: ChargeType;
+  /** 부가세 포함 합계. 잔액·배분·매칭은 모두 이 금액 기준이다(§3.1.5). */
   amount: Won;
+  supply_amount: Won;
+  vat_amount: Won;
+  /** 청구를 만들 때의 부가세 방식. 금액을 고치면 이 방식으로 부가세를 다시 나눈다. */
+  vat_mode: VatMode;
   due_date: DateString;
   /** 첫 달·마지막 달 일할 계산 여부(§3.1.2). 금액이 계약액과 달라도 오류가 아님을 뜻한다. */
   is_prorated: boolean;
@@ -107,4 +135,60 @@ export interface Maintenance {
   actual_cost: Won | null;
   opened_at: DateString;
   completed_at: DateString | null;
+}
+
+/**
+ * 보증금 기록(§3.1.6). 앱은 보증금을 받거나 돌려주지 않고 기록만 한다.
+ * 지우지 않고 canceled_at 으로 취소한다. occurred_on 이 없으면 예정 기록이다.
+ */
+export interface DepositEntry {
+  id: string;
+  lease_id: string;
+  /** 갱신 때 자동으로 만든 넘김·넘겨받음 짝 */
+  counterpart_id: string | null;
+  kind: DepositEntryKind;
+  direction: DepositDirection;
+  amount: Won;
+  due_date: DateString | null;
+  occurred_on: DateString | null;
+  memo: string | null;
+  canceled_at: string | null;
+  canceled_reason: string | null;
+}
+
+/** GET /leases/{id}/deposit 의 응답. 합계는 취소하지 않은 기록만 센다. */
+export interface DepositSummary {
+  lease_id: string;
+  /** 계약에 적은 보증금 */
+  deposit: Won;
+  /** 실제로 받은 합계 - 돌려준 합계 */
+  held: Won;
+  received: Won;
+  returned: Won;
+  planned_in: Won;
+  planned_out: Won;
+  /** 계약 보증금과 보유 보증금이 다르다 */
+  mismatch: boolean;
+  entries: DepositEntry[];
+}
+
+/** GET /leases/expiring 의 한 줄(§3.1.6). */
+export interface ExpiringLease {
+  lease_id: string;
+  lease_type: LeaseType;
+  status: LeaseStatus;
+  end_date: DateString;
+  /** 오늘부터 만기일까지. 지났으면 음수 */
+  days_left: number;
+  deposit: Won;
+  held_deposit: Won;
+  deposit_mismatch: boolean;
+  /** 끝났거나 만기가 지났는데 돌려줄 보증금이 남았다 */
+  deposit_outstanding: boolean;
+  unit_id: string;
+  unit_label: string;
+  building_id: string;
+  building_name: string;
+  tenant_id: string;
+  tenant_name: string;
 }

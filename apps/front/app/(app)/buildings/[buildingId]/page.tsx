@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { StatCard } from "@/components/shared/stat-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { UNIT_NOUN, monthLabel, wonShort } from "@/lib/format";
+import { UNIT_NOUN, monthLabel, wonPlain, wonShort } from "@/lib/format";
 import { getBuildingSummary } from "@/lib/mock/api";
 import { CURRENT_MONTH } from "@/lib/mock/data";
 
@@ -35,7 +35,11 @@ export default async function BuildingSummaryPage({
         <StatCard
           label="월 청구액"
           value={wonShort(summary.billed)}
-          hint={monthLabel(CURRENT_MONTH)}
+          hint={
+            summary.vat > 0
+              ? `${monthLabel(CURRENT_MONTH)} · 부가세 ${wonPlain(summary.vat)}원 포함`
+              : monthLabel(CURRENT_MONTH)
+          }
         />
         <StatCard label="수납액" value={wonShort(summary.collected)} />
         <StatCard
