@@ -1,9 +1,8 @@
-"""행 잠금. 보증금처럼 계약 단위로 합계를 검사하는 쓰기가 서로 줄을 서게 한다.
+"""행 잠금. 합계를 검사하는 쓰기들이 서로 줄을 서게 한다.
 
-잠그는 순서는 항상
-  1. 계약 행들을 id 순서로 (이 모듈)
-  2. 그 계약에 속한 기록 행들을 id 순서로 (각 서비스)
-이다. 순서가 어긋나면 갱신 넘김 짝을 양쪽에서 동시에 다룰 때 교착이 생긴다.
+잠그는 순서는 언제나 같아야 한다. 어긋나면 두 요청이 서로를 기다려 교착이 생긴다.
+  - 보증금: 계약 행들을 id 순서로 → 그 계약에 속한 기록 행들을 id 순서로
+  - 배분: 수납 행 → 대상 청구 행들을 id 순서로
 """
 
 from __future__ import annotations
@@ -14,10 +13,12 @@ from collections.abc import Iterable
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Lease
+from app.models import Charge, Lease, Receipt
 from app.services.errors import NotFoundError
 
 LEASE_NOT_FOUND = "계약을 찾을 수 없습니다."
+CHARGE_NOT_FOUND = "청구를 찾을 수 없습니다."
+RECEIPT_NOT_FOUND = "수납 기록을 찾을 수 없습니다."
 
 
 async def lock_leases_where(
@@ -55,3 +56,40 @@ async def lock_lease(
     if not locked:
         raise NotFoundError(not_found)
     return locked[0]
+
+
+async def lock_receipt(
+    session: AsyncSession, owner_id: uuid.UUID, receipt_id: uuid.UUID
+) -> Receipt:
+    """수납 한 건을 잠근다. 없거나 남의 것이면 NotFoundError."""
+    receipt = (
+        await session.scalars(
+            select(Receipt)
+            .where(Receipt.id == receipt_id, Receipt.owner_id == owner_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if receipt is None:
+        raise NotFoundError(RECEIPT_NOT_FOUND)
+    return receipt
+
+
+async def lock_charges(
+    session: AsyncSession, owner_id: uuid.UUID, charge_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, Charge]:
+    """청구 행들을 id 순서로 잠그고 {id: 청구}로 돌려준다. 남의 청구는 빠진다."""
+    locked = await session.scalars(
+        select(Charge)
+        .where(Charge.id.in_(list(charge_ids)), Charge.owner_id == owner_id)
+        .order_by(Charge.id)
+        .with_for_update()
+    )
+    return {charge.id: charge for charge in locked.all()}
+
+
+async def lock_charge(session: AsyncSession, owner_id: uuid.UUID, charge_id: uuid.UUID) -> Charge:
+    """청구 한 건을 잠근다. 없거나 남의 것이면 NotFoundError."""
+    locked = await lock_charges(session, owner_id, [charge_id])
+    if charge_id not in locked:
+        raise NotFoundError(CHARGE_NOT_FOUND)
+    return locked[charge_id]
