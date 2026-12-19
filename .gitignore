@@ -24,3 +24,6 @@ out/
 .idea/
 .DS_Store
 Thumbs.db
+
+# V1 점검 스크린샷 (본인 정보가 찍힐 수 있음)
+validation/screens/
